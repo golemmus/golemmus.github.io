@@ -1,10 +1,22 @@
-name: Deploy GitHub Pages
+name: Build & Deploy Golemmus Web UI to GitHub Pages
 
 on:
+  repository_dispatch:
+    types:
+      - golemmus-release
   push:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      ref:
+        description: "golemmus tag, branch, or commit SHA (defaults to latest v* tag)"
+        required: false
+        default: ""
+      repo:
+        description: "Source repository (owner/name)"
+        required: false
+        default: "yookoala/golemmus"
 
 permissions:
   contents: read
@@ -16,14 +28,86 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
+  build-and-deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout golemmus.github.io
         uses: actions/checkout@v4
+        with:
+          path: site
+
+      - name: Resolve source golemmus repo and ref
+        id: resolve
+        env:
+          DISPATCH_REPO: ${{ github.event.client_payload.repo }}
+          DISPATCH_TAG: ${{ github.event.client_payload.tag }}
+          INPUT_REPO: ${{ github.event.inputs.repo }}
+          INPUT_REF: ${{ github.event.inputs.ref }}
+        run: |
+          REPO="${DISPATCH_REPO:-${INPUT_REPO:-yookoala/golemmus}}"
+          REF="${DISPATCH_TAG:-${INPUT_REF:-}}"
+          if [ -z "$REF" ]; then
+            REF="$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/${REPO}.git" "v*" | head -n 1 | awk '{print $2}' | sed 's|refs/tags/||')"
+          fi
+          if [ -z "$REF" ]; then
+            REF="main"
+          fi
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "Resolved source: ${REPO}@${REF}"
+
+      - name: Checkout golemmus source
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ steps.resolve.outputs.repo }}
+          ref: ${{ steps.resolve.outputs.ref }}
+          path: golemmus-src
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: golemmus-src/web/package-lock.json
+
+      - name: Test and build static Web UI
+        working-directory: golemmus-src/web
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Assemble Pages artifact
+        env:
+          SOURCE_REPO: ${{ steps.resolve.outputs.repo }}
+          SOURCE_REF: ${{ steps.resolve.outputs.ref }}
+        run: |
+          rm -rf pages-out
+          mkdir -p pages-out/app
+          cp -R site/. pages-out/
+          rm -rf pages-out/.git pages-out/.github pages-out/app
+          mkdir -p pages-out/app
+          cp -R golemmus-src/web/dist/. pages-out/app/
+
+          COMMIT="$(git -C golemmus-src rev-parse --short=12 HEAD)"
+          PROTOCOL_VERSION="$(sed -n 's/^[[:space:]]*ProtocolVersion[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' golemmus-src/pkg/wire/wire.go | head -n 1)"
+          if [ -z "$PROTOCOL_VERSION" ]; then
+            PROTOCOL_VERSION="1"
+          fi
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          cat > pages-out/app/version.json <<EOF
+          {
+            "golemmus_repo": "$SOURCE_REPO",
+            "golemmus_ref": "$SOURCE_REF",
+            "golemmus_commit": "$COMMIT",
+            "protocol_version": $PROTOCOL_VERSION,
+            "built_at": "$BUILT_AT"
+          }
+          EOF
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -31,7 +115,7 @@ jobs:
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: "."
+          path: pages-out
 
       - name: Deploy to GitHub Pages
         id: deployment

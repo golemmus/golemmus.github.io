@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Golemmus</title>
+    <meta http-equiv="refresh" content="0; url=./app/" />
+    <script>
+      (function () {
+        var target = "./app/" + (window.location.search || "") + (window.location.hash || "");
+        window.location.replace(target);
+      })();
+    </script>
+    <style>
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: #0f1117;
+        color: #e6e9f2;
+        font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+      }
+      a { color: #839eff; }
+    </style>
+  </head>
+  <body>
+    <p>Redirecting to <a href="./app/">Golemmus Web UI</a>…</p>
+  </body>
+</html>
